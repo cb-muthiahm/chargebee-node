@@ -577,6 +577,61 @@ const subscription = subscriptionActivatedEvent.content.subscription;
 * Use the `WebhookEventType` to specify the exact event type (e.g., `SubscriptionCreated`, `InvoiceGenerated`, etc.).
 * This approach ensures you get proper IntelliSense and compile-time checks when accessing event fields.
 
+### Authentication
+
+By default the client authenticates with your site's API key (HTTP Basic). To use another scheme, pass an `authProvider` instead of `apiKey`. The SDK asks the provider for each request's auth headers, on every attempt including retries, and keeps the provider by reference.
+
+**API key** (unchanged):
+
+```typescript
+const chargebee = new Chargebee({ site: '{site}', apiKey: '{key}' });
+```
+
+**OAuth 2.0 client credentials**, with a client secret or a `private_key_jwt` assertion (RFC 7523):
+
+```typescript
+import Chargebee from 'chargebee';
+import { oauthClientCredentials } from 'chargebee/auth/oauth';
+
+const chargebee = new Chargebee({
+  site: '{site}',
+  authProvider: oauthClientCredentials({
+    tokenUrl: '{token-url}',
+    clientId: '{client-id}',
+    clientAuth: { clientSecret: process.env.CLIENT_SECRET! },
+    // or: clientAuth: { privateKey: process.env.CLIENT_KEY!, keyId: '{kid}' },
+    scope: ['{scope}'],
+  }),
+});
+```
+
+**DPoP-bound tokens** (RFC 9449). Every request carries a proof signed with your key, so a copied token is useless without the key. Add `dpopKey` to the OAuth options above, or use a token endpoint that accepts a DPoP proof on its own:
+
+```typescript
+import Chargebee from 'chargebee';
+import { dpopAuth, dpopConfigFromEnv } from 'chargebee/auth/dpop';
+
+const chargebee = new Chargebee({
+  site: '{site}',
+  authProvider: dpopAuth({
+    tokenUrl: '{token-url}',
+    key: process.env.CHARGEBEE_DPOP_KEY!, // EC P-256 private JWK (JSON) or PEM
+  }),
+});
+
+// Or read CHARGEBEE_SITE, CHARGEBEE_DPOP_KEY, CHARGEBEE_DPOP_TOKEN_URL
+// and optional CHARGEBEE_HOST_SUFFIX:
+const fromEnv = new Chargebee(dpopConfigFromEnv());
+```
+
+#### Notes
+* `chargebee/auth/oauth` and `chargebee/auth/dpop` sign with `node:crypto` and are **Node only**. The core types (`AuthProvider`, `TokenAuthProvider`, `CachedTokenSource`, `apiKeyAuth`) come from `chargebee` and work on every runtime.
+* Token providers renew a token shortly before it expires, send one renewal at a time, and can share tokens between processes through a `store` (`{ load, save }`).
+* Token requests use the client's `httpClient`, `timeout` and `retryConfig`. Retries are off by default; when a renewal gets HTTP 429 while the current token is still valid, the provider keeps using it.
+* When the API answers 401, the provider may renew and the SDK resends the request once.
+* When a token endpoint refuses, the call fails with an `AuthError` whose `http_status_code`, `api_error_code` and `message` are the endpoint's own.
+* To implement your own scheme, implement `AuthProvider` (`authorize` and an optional `onChallenge`), or compose a `TokenAuthProvider` from your own `TokenSource` and `TokenPresenter`.
+
 ### Custom HTTP Client
 
 The SDK supports injecting a **custom HTTP client**, giving you full flexibility to control how API requests are made and handled. This feature is useful if you want to integrate your own networking stack, add custom logging, implement telemetry, or handle retries in a specific way.

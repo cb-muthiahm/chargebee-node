@@ -28,7 +28,10 @@ import {
   type TelemetryAdapter,
 } from './telemetry/index.js';
 import { handleResponse } from './coreCommon.js';
-import { Buffer } from 'node:buffer';
+import { ApiKeyAuthProvider } from './auth/ApiKeyAuthProvider.js';
+import { AuthError } from './auth/AuthError.js';
+import { parseRetryAfterMs } from './auth/tokenEndpoint.js';
+import type { AuthContext, AuthProvider, AuthRequest } from './auth/index.js';
 import type { ZodObject, ZodRawShape } from 'zod';
 import { ChargebeeZodValidationError } from './chargebeeZodValidationError.js';
 import { getSchema } from './validationLoader.js';
@@ -72,15 +75,6 @@ export class RequestWrapper {
     }
   }
 
-  private static parseRetryAfter(retryAfter?: string): number | null {
-    if (!retryAfter) return null;
-    const seconds = parseInt(retryAfter, 10);
-    if (!isNaN(seconds)) {
-      return seconds * 1000;
-    }
-    return null;
-  }
-
   private _buildRequestUrl(
     env: EnvType,
     urlIdParam: string,
@@ -112,11 +106,20 @@ export class RequestWrapper {
 
   public async request(): Promise<any> {
     let _env: any = {};
-    extend(true, _env, this.envArg);
-    // Class-based adapters (e.g. OpenTelemetry) keep methods on the prototype;
-    // deep extend only copies own enumerable properties, so preserve by reference.
-    if (this.envArg.telemetryAdapter !== undefined) {
-      _env.telemetryAdapter = this.envArg.telemetryAdapter;
+    // Adapters and providers are kept by reference: deep extend would copy
+    // class instances into plain objects, losing prototype methods and
+    // walking into state such as keys and in-flight promises.
+    const {
+      telemetryAdapter: configuredAdapter,
+      authProvider,
+      ...envToCopy
+    } = this.envArg;
+    extend(true, _env, envToCopy);
+    if (configuredAdapter !== undefined) {
+      _env.telemetryAdapter = configuredAdapter;
+    }
+    if (authProvider !== undefined) {
+      _env.authProvider = authProvider;
     }
     if (this.envArg.sdkTelemetryState !== undefined) {
       _env.sdkTelemetryState = this.envArg.sdkTelemetryState;
@@ -136,6 +139,18 @@ export class RequestWrapper {
       delayMs: 200,
       retryOn: [500, 502, 503, 504],
       ...env.retryConfig,
+    };
+
+    const authContext: AuthContext = {
+      send: (request) =>
+        this.envArg.httpClient.makeApiRequest(request, env.timeout),
+      log: (level, message) => log(env, { level, message }),
+      retry: {
+        enabled: retryConfig.enabled === true,
+        maxRetries: retryConfig.maxRetries ?? 3,
+        delayMs: retryConfig.delayMs ?? 200,
+        retryOn: retryConfig.retryOn ?? [500, 502, 503, 504],
+      },
     };
 
     const urlIdParam: string = this.apiCall.hasIdInUrl ? this.args[0] : null;
@@ -195,6 +210,9 @@ export class RequestWrapper {
     const requestStartTime = Date.now();
 
     const requestUrl = this._buildRequestUrl(env, urlIdParam, params);
+    // An API key is one more auth provider, so every request takes one path.
+    const auth: AuthProvider =
+      env.authProvider ?? new ApiKeyAuthProvider(env.apiKey as string);
     // No telemetry adapter configured => skip all telemetry work (zero overhead).
     let telemetryHandle: unknown;
     if (telemetryAdapter !== undefined) {
@@ -227,7 +245,10 @@ export class RequestWrapper {
       }
     }
 
-    const makeRequest = async (attempt: number = 0): Promise<any> => {
+    const makeRequest = async (
+      attempt: number = 0,
+      authResent: boolean = false,
+    ): Promise<any> => {
       let requestParams: JSONValue = params;
 
       if (typeof requestParams === 'undefined' || requestParams === null) {
@@ -260,9 +281,16 @@ export class RequestWrapper {
 
       const userAgent = `Chargebee-NodeJs-Client ${env.clientVersion}${env.userAgentSuffix ? ';' + env.userAgentSuffix : ''}`;
 
+      // Asked on every attempt, retries included, so per-request proofs and
+      // renewed tokens are always current.
+      const authRequest: AuthRequest = {
+        method: this.apiCall.httpMethod,
+        url: requestUrl.toString(),
+      };
+      const authHeaders = await auth.authorize(authRequest, authContext);
+
       extend(true, requestHeaders, {
-        Authorization:
-          'Basic ' + Buffer.from(env.apiKey + ':').toString('base64'),
+        ...authHeaders,
         Accept: 'application/json',
         'Content-Type': contentType,
         'User-Agent': userAgent,
@@ -283,6 +311,29 @@ export class RequestWrapper {
         env.timeout,
       );
 
+      if (resp.status === 401 && !authResent && auth.onChallenge) {
+        let decision: string;
+        try {
+          decision = await auth.onChallenge(
+            authRequest,
+            { status: resp.status, headers: resp.headers },
+            authContext,
+          );
+        } catch (err) {
+          await resp.body?.cancel().catch(() => undefined);
+          throw err;
+        }
+        if (decision === 'retry') {
+          await resp.body?.cancel().catch(() => undefined);
+          log(env, {
+            level: 'INFO',
+            message:
+              'Request got HTTP 401. Resending once with renewed credentials.',
+          });
+          return makeRequest(attempt, true);
+        }
+      }
+
       return new Promise((resolve, reject) => {
         handleResponse((err, response) => {
           if (err) return reject(err);
@@ -301,6 +352,15 @@ export class RequestWrapper {
       try {
         return await makeRequest(retryCount);
       } catch (err: any) {
+        // The auth provider applies the retry rules for its own token
+        // requests; its failures are not retried as API calls.
+        if (err instanceof AuthError) {
+          log(env, {
+            level: 'ERROR',
+            message: `Authentication failed: ${err.message}`,
+          });
+          throw err;
+        }
         const statusCode =
           err.statusCode ??
           err.response?.statusCode ??
@@ -312,7 +372,7 @@ export class RequestWrapper {
         if (isRateLimitError) {
           const headers = err.response?.headers || err.headers || {};
           const retryAfterHeader = headers['retry-after']?.toLowerCase();
-          const parsedDelay = RequestWrapper.parseRetryAfter(retryAfterHeader);
+          const parsedDelay = parseRetryAfterMs(retryAfterHeader);
           if (!parsedDelay) {
             log(env, {
               level: 'ERROR',
