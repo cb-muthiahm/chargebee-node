@@ -29,3 +29,30 @@ export type {
 } from './resources/webhook/handler.js';
 export type { CredentialValidator } from './resources/webhook/auth.js';
 export { ChargebeeZodValidationError } from './chargebeeZodValidationError.js';
+
+// Export auth providers (OAuth and DPoP need Node: chargebee/auth/oauth, chargebee/auth/dpop)
+export {
+  apiKeyAuth,
+  AuthError,
+  AuthErrorCode,
+  BearerPresenter,
+  CachedTokenSource,
+  TokenAuthProvider,
+} from './auth/index.js';
+
+// Export auth types
+export type {
+  AccessToken,
+  AuthContext,
+  AuthProvider,
+  AuthRequest,
+  AuthResponse,
+  AuthRetrySettings,
+  CachedTokenSourceOptions,
+  ChallengeResult,
+  ClientAuthenticator,
+  TokenPresenter,
+  TokenRequest,
+  TokenSource,
+  TokenStore,
+} from './auth/index.js';

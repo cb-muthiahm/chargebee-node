@@ -1,3 +1,14 @@
+### Unreleased
+* * *
+### New Features:
+- `authProvider` client option: pluggable request authentication. The SDK asks the provider for each request's auth headers on every attempt, retries included, and resends a request once when the provider asks to after HTTP 401. `apiKey` keeps working unchanged and runs through the same path.
+- `chargebee/auth/oauth` (Node only): `oauthClientCredentials()`, OAuth 2.0 client credentials with `clientSecretBasic`, `clientSecretPost` or `privateKeyJwt`, optionally DPoP-bound.
+- `chargebee/auth/dpop` (Node only): `dpopAuth()`, DPoP-bound access tokens (RFC 9449), including `DPoP-Nonce` handling, and `dpopConfigFromEnv()`.
+- Building blocks exported from `chargebee`: `apiKeyAuth`, `TokenAuthProvider`, `BearerPresenter`, `CachedTokenSource`, `AuthError`.
+
+### Bug Fixes:
+- Each request no longer deep-copies the `telemetryAdapter`'s own state before replacing it with the original. The copy was thrown away, but it could fail on adapters that hold complex state.
+
 ### v3.39.0 (2026-12-15)
 * * *
 ### New Resources:

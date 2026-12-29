@@ -1,4 +1,5 @@
 import type { TelemetryAdapter, SdkTelemetryState } from './telemetry/index.js';
+import type { AuthProvider } from './auth/index.js';
 
 interface HttpClientInterface {
   makeApiRequest: (props: Request, timeout: number) => Promise<Response>;
@@ -13,13 +14,14 @@ export type EnvType = {
   port: number;
   timemachineWaitInMillis: number;
   exportWaitInMillis: number;
-  apiKey: string;
+  apiKey?: string;
   site: string;
   httpClient: HttpClientInterface;
   retryConfig?: RetryConfig;
   enableDebugLogs?: boolean;
   userAgentSuffix?: string;
   telemetryAdapter?: TelemetryAdapter;
+  authProvider?: AuthProvider;
   sdkTelemetryEnabled?: boolean;
   sdkTelemetryState?: SdkTelemetryState;
   httpClientIsCustom?: boolean;
@@ -39,8 +41,16 @@ export type RetryConfig = {
   retryOn?: Array<number>;
 };
 
-export type Config = {
-  apiKey: string;
+/** How the client authenticates: an API key, or an auth provider. */
+export type AuthConfig =
+  | { apiKey: string; authProvider?: never }
+  | {
+      /** Supplies each request's auth headers instead of the API key. */
+      authProvider: AuthProvider;
+      apiKey?: never;
+    };
+
+export type Config = AuthConfig & {
   site: string;
   apiPath?: string;
   timeout?: number;

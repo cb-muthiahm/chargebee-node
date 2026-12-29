@@ -66,6 +66,16 @@
       "types": "./types/telemetry/otel.d.ts",
       "import": "./esm/telemetry/otel.js",
       "require": "./cjs/telemetry/otel.js"
+    },
+    "./auth/oauth": {
+      "types": "./types/auth/oauth.d.ts",
+      "import": "./esm/auth/oauth.js",
+      "require": "./cjs/auth/oauth.js"
+    },
+    "./auth/dpop": {
+      "types": "./types/auth/dpop.d.ts",
+      "import": "./esm/auth/dpop.js",
+      "require": "./cjs/auth/dpop.js"
     }
   },
   "peerDependencies": {

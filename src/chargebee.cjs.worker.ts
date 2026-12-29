@@ -1,6 +1,14 @@
 import { CreateChargebee } from './createChargebee.js';
 import { FetchHttpClient } from './net/FetchClient.js';
 import { ChargebeeZodValidationError } from './chargebeeZodValidationError.js';
+import {
+  apiKeyAuth,
+  AuthError,
+  AuthErrorCode,
+  BearerPresenter,
+  CachedTokenSource,
+  TokenAuthProvider,
+} from './auth/index.js';
 
 const httpClient = new FetchHttpClient();
 const Chargebee = CreateChargebee(httpClient);
@@ -31,3 +39,28 @@ export type {
 } from './resources/webhook/handler.js';
 export type { CredentialValidator } from './resources/webhook/auth.js';
 module.exports.ChargebeeZodValidationError = ChargebeeZodValidationError;
+
+// Export auth providers (OAuth and DPoP need Node: chargebee/auth/oauth, chargebee/auth/dpop)
+module.exports.apiKeyAuth = apiKeyAuth;
+module.exports.AuthError = AuthError;
+module.exports.AuthErrorCode = AuthErrorCode;
+module.exports.BearerPresenter = BearerPresenter;
+module.exports.CachedTokenSource = CachedTokenSource;
+module.exports.TokenAuthProvider = TokenAuthProvider;
+
+// Export auth types
+export type {
+  AccessToken,
+  AuthContext,
+  AuthProvider,
+  AuthRequest,
+  AuthResponse,
+  AuthRetrySettings,
+  CachedTokenSourceOptions,
+  ChallengeResult,
+  ClientAuthenticator,
+  TokenPresenter,
+  TokenRequest,
+  TokenSource,
+  TokenStore,
+} from './auth/index.js';

@@ -2,6 +2,13 @@ import { expect } from 'chai';
 import { CreateChargebee } from '../src/createChargebee.js';
 import { Environment } from '../src/environment.js';
 import { TelemetryAttributeKeys, SDK_TELEMETRY_HEADER_NAME } from '../src/chargebee.esm.js';
+import { AuthError } from '../src/auth/index.js';
+import type {
+  AuthContext,
+  AuthProvider,
+  AuthRequest,
+  AuthResponse,
+} from '../src/auth/index.js';
 
 let capturedRequests: Request[] = [];
 let responseFactory: ((attempt: number) => Response) | null = null;
@@ -756,6 +763,229 @@ describe('RequestWrapper - SDK telemetry header', () => {
     expect(
       capturedRequests[1].headers.get(SDK_TELEMETRY_HEADER_NAME),
     ).to.equal(null);
+  });
+});
+
+describe('RequestWrapper - auth provider', () => {
+  const ok = () =>
+    new Response(JSON.stringify({ list: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const status = (code: number) =>
+    new Response(JSON.stringify({ http_status_code: code, message: 'no' }), {
+      status: code,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  function recordingProvider(
+    onChallenge?: AuthProvider['onChallenge'],
+  ): AuthProvider & { seen: AuthRequest[] } {
+    const seen: AuthRequest[] = [];
+    return {
+      seen,
+      async authorize(request) {
+        seen.push(request);
+        return { Authorization: `Bearer token-${seen.length}` };
+      },
+      ...(onChallenge ? { onChallenge } : {}),
+    };
+  }
+
+  function withProvider(authProvider: AuthProvider, conf = {}) {
+    return createChargebee({ apiKey: undefined, authProvider, ...conf });
+  }
+
+  it('should send the provider headers instead of Basic auth', async () => {
+    const provider = recordingProvider();
+
+    await withProvider(provider).customer.list({ limit: 1 });
+
+    expect(capturedRequests[0].headers.get('Authorization')).to.equal(
+      'Bearer token-1',
+    );
+    expect(provider.seen[0]).to.deep.equal({
+      method: 'GET',
+      url: 'https://test-site.chargebee.com/api/v2/customers?limit=1',
+    });
+  });
+
+  it('should call authorize on every attempt, retries included', async () => {
+    responseFactory = (attempt) => (attempt === 0 ? status(500) : ok());
+    const provider = recordingProvider();
+
+    await withProvider(provider, {
+      retryConfig: { enabled: true, maxRetries: 2, delayMs: 0, retryOn: [500] },
+    }).customer.list();
+
+    expect(provider.seen).to.have.length(2);
+    expect(
+      capturedRequests.map((r) => r.headers.get('Authorization')),
+    ).to.deep.equal(['Bearer token-1', 'Bearer token-2']);
+  });
+
+  it('should keep a class-based provider by reference', async () => {
+    class SelfReferencing implements AuthProvider {
+      readonly self = this;
+      readonly pending = new Map<string, Promise<string>>();
+      #calls = 0;
+      async authorize() {
+        this.#calls++;
+        return { Authorization: `Bearer call-${this.#calls}` };
+      }
+    }
+    const provider = new SelfReferencing();
+    const chargebee = withProvider(provider);
+
+    await chargebee.customer.list();
+    await chargebee.customer.list();
+
+    expect(chargebee._env.authProvider).to.equal(provider);
+    expect(capturedRequests[1].headers.get('Authorization')).to.equal(
+      'Bearer call-2',
+    );
+  });
+
+  it('should fail with the provider error and not retry it', async () => {
+    const failure = new AuthError({
+      message: 'The token endpoint refused the request.',
+      api_error_code: 'invalid_client',
+      http_status_code: 500,
+    });
+    const provider: AuthProvider = {
+      authorize: async () => {
+        throw failure;
+      },
+    };
+
+    const err = await withProvider(provider, {
+      retryConfig: { enabled: true, maxRetries: 3, delayMs: 0, retryOn: [500] },
+    })
+      .customer.list()
+      .catch((e: unknown) => e);
+
+    expect(err).to.equal(failure);
+    expect(capturedRequests).to.have.length(0);
+  });
+
+  it('should resend once when onChallenge asks for a retry', async () => {
+    responseFactory = (attempt) => (attempt === 0 ? status(401) : ok());
+    const challenges: AuthResponse[] = [];
+    const provider = recordingProvider(async (_request, response) => {
+      challenges.push(response);
+      return 'retry';
+    });
+    const logs: string[] = [];
+    const originalDebug = console.debug;
+    console.debug = (line: string) => logs.push(line);
+
+    try {
+      await withProvider(provider, { enableDebugLogs: true }).customer.list();
+    } finally {
+      console.debug = originalDebug;
+    }
+
+    expect(capturedRequests).to.have.length(2);
+    expect(challenges.map((r) => r.status)).to.deep.equal([401]);
+    expect(challenges[0].headers.get('content-type')).to.equal(
+      'application/json',
+    );
+    expect(capturedRequests[1].headers.get('Authorization')).to.equal(
+      'Bearer token-2',
+    );
+    expect(capturedRequests[1].headers.get('X-CB-Retry-Attempt')).to.equal(
+      null,
+    );
+    expect(logs.some((line) => line.includes('Resending once'))).to.equal(true);
+  });
+
+  it('should resend at most once per request', async () => {
+    responseFactory = () => status(401);
+    let challenges = 0;
+    const provider = recordingProvider(async () => {
+      challenges++;
+      return 'retry';
+    });
+
+    const err = await withProvider(provider)
+      .customer.list()
+      .catch((e: any) => e);
+
+    expect(err.http_status_code).to.equal(401);
+    expect(challenges).to.equal(1);
+    expect(capturedRequests).to.have.length(2);
+  });
+
+  it('should return the 401 when onChallenge refuses a resend', async () => {
+    responseFactory = () => status(401);
+    const provider = recordingProvider(async () => 'fail');
+
+    const err = await withProvider(provider)
+      .customer.list()
+      .catch((e: any) => e);
+
+    expect(err.http_status_code).to.equal(401);
+    expect(capturedRequests).to.have.length(1);
+  });
+
+  it('should not call onChallenge for other statuses', async () => {
+    responseFactory = () => status(403);
+    let challenges = 0;
+    const provider = recordingProvider(async () => {
+      challenges++;
+      return 'retry';
+    });
+
+    const err = await withProvider(provider)
+      .customer.list()
+      .catch((e: any) => e);
+
+    expect(err.http_status_code).to.equal(403);
+    expect(challenges).to.equal(0);
+  });
+
+  it('should lend providers the client transport and settings', async () => {
+    let lent: AuthContext | undefined;
+    const provider: AuthProvider = {
+      async authorize(_request, context) {
+        lent = context;
+        await context.send(new Request('https://auth.example.com/token'));
+        return { Authorization: 'Bearer t' };
+      },
+    };
+
+    await withProvider(provider, {
+      retryConfig: { enabled: true, maxRetries: 1 },
+    }).customer.list();
+
+    expect(capturedRequests.map((r) => r.url)).to.deep.equal([
+      'https://auth.example.com/token',
+      'https://test-site.chargebee.com/api/v2/customers?',
+    ]);
+    expect(lent!.retry).to.deep.equal({
+      enabled: true,
+      maxRetries: 1,
+      delayMs: 200,
+      retryOn: [500, 502, 503, 504],
+    });
+  });
+
+  it('should report the ap feature code with an auth provider', async () => {
+    await withProvider(recordingProvider()).customer.list();
+
+    expect(capturedRequests[0].headers.get(SDK_TELEMETRY_HEADER_NAME)).to.equal(
+      'f;ap',
+    );
+  });
+
+  it('should still require site and credentials', async () => {
+    const err = await createChargebee({ apiKey: undefined })
+      .customer.list()
+      .catch((e: Error) => e);
+
+    expect(err.message).to.equal(
+      'Your site or credentials are not configured: set site, and apiKey or authProvider.',
+    );
   });
 });
 

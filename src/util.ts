@@ -126,8 +126,13 @@ export function getApiURL(
   urlSuffix: string | null | undefined,
   urlIdParam: string,
 ): string {
-  if (typeof env.apiKey === 'undefined' || typeof env.site === 'undefined') {
-    throw new Error('Your site or api key is not configured.');
+  if (
+    (typeof env.apiKey === 'undefined' && env.authProvider === undefined) ||
+    typeof env.site === 'undefined'
+  ) {
+    throw new Error(
+      'Your site or credentials are not configured: set site, and apiKey or authProvider.',
+    );
   }
   return (
     env.apiPath +

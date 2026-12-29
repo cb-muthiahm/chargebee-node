@@ -23,6 +23,7 @@ export const CreateChargebee = (httpClient: HttpClientInterface) => {
     this._env = { ...Environment };
     const {
       telemetryAdapter,
+      authProvider,
       httpClient: configHttpClient,
       sdkTelemetryEnabled,
       ...confToMerge
@@ -36,6 +37,10 @@ export const CreateChargebee = (httpClient: HttpClientInterface) => {
     this._env.httpClientIsCustom = configHttpClient != null;
     if (telemetryAdapter !== undefined) {
       this._env.telemetryAdapter = telemetryAdapter;
+    }
+    if (authProvider !== undefined) {
+      // Kept by reference, like the telemetry adapter.
+      this._env.authProvider = authProvider;
     }
     this._buildResources();
     this._endpoints = Endpoints;
