@@ -28,6 +28,16 @@ export {
 // Export validation error class
 export { ChargebeeZodValidationError } from './chargebeeZodValidationError.js';
 
+// Export auth providers (OAuth and DPoP: chargebee/auth/oauth, chargebee/auth/dpop)
+export {
+  apiKeyAuth,
+  AuthError,
+  AuthErrorCode,
+  BearerPresenter,
+  CachedTokenSource,
+  TokenAuthProvider,
+} from './auth/index.js';
+
 // Export webhook types
 export type {
   WebhookEvent,
@@ -46,3 +56,20 @@ export type {
   RequestTelemetryError,
   RequestTelemetryHandle,
 } from './telemetry/index.js';
+
+// Export auth types
+export type {
+  AccessToken,
+  AuthContext,
+  AuthProvider,
+  AuthRequest,
+  AuthResponse,
+  AuthRetrySettings,
+  CachedTokenSourceOptions,
+  ChallengeResult,
+  ClientAuthenticator,
+  TokenPresenter,
+  TokenRequest,
+  TokenSource,
+  TokenStore,
+} from './auth/index.js';

@@ -16,6 +16,14 @@ import {
   SDK_TELEMETRY_HEADER_NAME,
   TelemetryAttributeKeys,
 } from './telemetry/index.js';
+import {
+  apiKeyAuth,
+  AuthError,
+  AuthErrorCode,
+  BearerPresenter,
+  CachedTokenSource,
+  TokenAuthProvider,
+} from './auth/index.js';
 
 const httpClient = new FetchHttpClient();
 const Chargebee = CreateChargebee(httpClient);
@@ -43,6 +51,14 @@ module.exports.SDK_TELEMETRY_HEADER_NAME = SDK_TELEMETRY_HEADER_NAME;
 // Export validation error class
 module.exports.ChargebeeZodValidationError = ChargebeeZodValidationError;
 
+// Export auth providers (OAuth and DPoP: chargebee/auth/oauth, chargebee/auth/dpop)
+module.exports.apiKeyAuth = apiKeyAuth;
+module.exports.AuthError = AuthError;
+module.exports.AuthErrorCode = AuthErrorCode;
+module.exports.BearerPresenter = BearerPresenter;
+module.exports.CachedTokenSource = CachedTokenSource;
+module.exports.TokenAuthProvider = TokenAuthProvider;
+
 // Export webhook types
 export type {
   WebhookEvent,
@@ -61,3 +77,20 @@ export type {
   RequestTelemetryError,
   RequestTelemetryHandle,
 } from './telemetry/index.js';
+
+// Export auth types
+export type {
+  AccessToken,
+  AuthContext,
+  AuthProvider,
+  AuthRequest,
+  AuthResponse,
+  AuthRetrySettings,
+  CachedTokenSourceOptions,
+  ChallengeResult,
+  ClientAuthenticator,
+  TokenPresenter,
+  TokenRequest,
+  TokenSource,
+  TokenStore,
+} from './auth/index.js';
